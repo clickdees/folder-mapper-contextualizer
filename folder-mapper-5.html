@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Enhanced Folder Structure Generator with File Content Copy & Summary</title>
+<style>
+  body { font-family: Arial, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; background-color: #f0f0f0; font-size: 18px; }
+  h1 { color: #333; text-align: center; }
+  .container { background-color: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+  #folderInput { display: none; }
+  label, button, .btn { display: inline-block; padding: 10px 15px; background-color: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; transition: background-color 0.3s; margin-right: 10px; }
+  label:hover, button:hover, .btn:hover { background-color: #45a049; }
+  #folderStructureContainer { position: relative; margin-top: 20px; }
+  #folderStructure { white-space: pre-wrap; background-color: #f8f8f8; border: 1px solid #ddd; border-radius: 4px; padding: 10px; font-family: monospace; position: relative; overflow: auto; max-height: 400px; user-select: text; }
+  #folderStructure::after { content: ''; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(76, 175, 80, 0.2); transform: scaleY(0); transform-origin: bottom; transition: transform 0.5s ease-out; pointer-events: none; height: 500%; }
+  #folderStructure.filled::after { transform: scaleY(1); }
+  #copyBtn { position: absolute; top: 0; right: 10px; background-color: #ddd; border: none; border-radius: 4px; padding: 5px 10px; cursor: pointer; display: none; }
+  #copyBtn:hover { background-color: #ccc; }
+  #downloadLink { display: none; margin-top: 20px; text-decoration: none; color: #4CAF50; }
+  #uploadStatus { margin-top: 10px; color: #4CAF50; display: none; }
+  #ignoreInput { width: 100%; padding: 10px; margin-top: 10px; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box; }
+  .copyable { cursor: pointer; text-decoration: underline; color: #0066cc; }
+  .copyable:hover { color: #004499; }
+  .btn { color: white !important; display: block !important; margin: 0 5% 2% 0; }
+  nav { display: flex; justify-content: space-between; align-items: center; padding: 10px; background-color: #f0f0f0; }
+  nav a { color: #4CAF55; padding: 5px; }
+  #toast-container { position: fixed; bottom: 20px; right: 20px; z-index: 9999; }
+  .toast { background-color: #333; color: #fff; padding: 10px; border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,0.3); opacity: 0; transform: translateY(100%); transition: transform 0.3s ease-in-out, opacity 0.3s ease-in-out; }
+  .toast.show { transform: translateY(0); opacity: 1; }
+  #summaryPreview { white-space: pre-wrap; font-family: monospace; background: #fafafa; border: 1px solid #ddd; padding: 10px; border-radius: 6px; max-height: 400px; overflow: auto; margin-top: 16px; display:none; }
+  #summaryDownloadLink { display:none; margin-top: 10px; }
+</style>
+</head>
+<body>
+  <div class="container">
+    <nav>
+      <a target="_blank" href="diff-checker.html">Diff-Checker</a>
+      <a target="_blank" href="code-editor-prettify2.html">Code Editor</a>
+      <a target="_blank" href="offline-postman.html">PostBoy</a>
+    </nav>
+
+    <h1>Enhanced Folder Structure Generator</h1>
+
+    <div class="btn-container" style="display:flex; gap:8px; flex-wrap:wrap;">
+      <input class="btn" type="file" id="folderInput" webkitdirectory="" directory="" multiple="" />
+      <button id="generateBtn" class="btn">Generate Structure</button>
+      <button id="ingestBtn" class="btn">Ingest AI</button>
+      <button id="createSummaryBtn" class="btn">Create Summary</button>
+    </div>
+
+    <!-- Added PHP and Python common ignore folders to the default list -->
+    <input type="text" id="ignoreInput" placeholder="Enter folders to ignore, separated by commas" value="node_modules,dist,.git,__pycache__,vendor,.venv,env" />
+
+    <div id="folderStructureContainer">
+      <pre id="folderStructure"></pre>
+      <button id="copyBtn" title="Copy to clipboard">📋</button>
+    </div>
+
+    <div id="uploadStatus"></div>
+
+    <a id="downloadLink" class="btn" download="folder_structure.txt">Download Structure</a>
+    <a id="ingestDownloadLink" class="btn" download="ingested_content.txt" style="display: none; visibility: hidden;">Download Ingested Content</a>
+    <a id="summaryDownloadLink" class="btn" download="project_summary.txt">Download Summary</a>
+
+    <pre id="summaryPreview"></pre>
+
+    <div id="toast-container"></div>
+  </div>
+
+<script>
+/* -------------------------
+   Existing variables & UI
+   ------------------------- */
+const folderInput = document.getElementById('folderInput');
+const generateBtn = document.getElementById('generateBtn');
+const ingestBtn = document.getElementById('ingestBtn');
+const createSummaryBtn = document.getElementById('createSummaryBtn');
+const uploadStatus = document.getElementById('uploadStatus');
+const folderStructure = document.getElementById('folderStructure');
+const copyBtn = document.getElementById('copyBtn');
+const downloadLink = document.getElementById('downloadLink');
+const ingestDownloadLink = document.getElementById('ingestDownloadLink');
+const summaryDownloadLink = document.getElementById('summaryDownloadLink');
+const ignoreInput = document.getElementById('ignoreInput');
+const summaryPreview = document.getElementById('summaryPreview');
+
+// Added expanded support for backend languages (.php, .py, .java, etc.)
+const copyableExtensions = ['.html', '.css', '.js', '.jsx', '.txt', '.json', '.md', '.ts', '.tsx', '.py', '.php', '.java', '.c', '.cpp', '.cs', '.go', '.rb'];
+// ADD THIS NEW LINE:
+const ignoredFiles = ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'composer.lock', 'poetry.lock', 'gemfile.lock'];
+
+let fileContents = {}; 
+
+/* -------------------------
+   File upload handling
+   ------------------------- */
+folderInput.addEventListener('change', () => {
+    if (folderInput.files.length > 0) {
+        uploadStatus.textContent = "Folder uploaded successfully!";
+        uploadStatus.style.display = 'block';
+        folderStructure.classList.add('filled');
+    } else {
+        uploadStatus.style.display = 'none';
+        folderStructure.classList.remove('filled');
+    }
+});
+
+/* -------------------------
+   Generate folder structure
+   ------------------------- */
+generateBtn.addEventListener('click', async () => {
+    if (folderInput.files.length === 0) {
+        showToast('Please upload a folder!');
+        return;
+    }
+
+    const fileStructure = {};
+    const files = folderInput.files;
+    const ignoreFolders = ignoreInput.value.split(',').map(folder => folder.trim()).filter(Boolean);
+
+    fileContents = {}; 
+
+    async function buildFileStructure(file) {
+        const parts = file.webkitRelativePath.split('/');
+        let current = fileStructure;
+
+        for (let i = 0; i < parts.length - 1; i++) {
+            const part = parts[i];
+            if (ignoreFolders.includes(part)) {
+                current[part] = '[Closed]';
+                return;
+            }
+            if (!current[part]) {
+                current[part] = {};
+            }
+            if (current[part] !== '[Closed]') {
+                current = current[part];
+            } else {
+                return;
+            }
+        }
+
+        const fileName = parts[parts.length - 1];
+        current[fileName] = null;
+
+        const lowerName = fileName.toLowerCase();
+        if (copyableExtensions.some(ext => lowerName.endsWith(ext)) && !ignoredFiles.includes(lowerName)) {
+            const content = await readFileContent(file);
+            fileContents[file.webkitRelativePath] = content;
+        }
+    }
+
+    function readFileContent(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = event => resolve(event.target.result);
+            reader.onerror = error => reject(error);
+            reader.readAsText(file);
+        });
+    }
+
+    for (let file of files) {
+        await buildFileStructure(file);
+    }
+
+    function structureToString(structure, indent = '', path = '') {
+        let result = '';
+        for (let key in structure) {
+            const fullPath = path ? `${path}/${key}` : key;
+           const lowerKey = key.toLowerCase();
+            if (copyableExtensions.some(ext => lowerKey.endsWith(ext)) && !ignoredFiles.includes(lowerKey)) {
+                result += `${indent}├── <span class="copyable" data-path="${fullPath}">${key}</span>\n`;
+            } else {
+                result += indent + '├── ' + key + (structure[key] === '[Closed]' ? ' [Closed]' : '') + '\n';
+            }
+            if (typeof structure[key] === 'object' && structure[key] !== null) {
+                result += structureToString(structure[key], indent + '│   ', fullPath);
+            }
+        }
+        return result;
+    }
+
+    const folderStructureString = '<span class="folder">my-project/</span>\n' + structureToString(fileStructure);
+    folderStructure.innerHTML = folderStructureString;
+
+    const blob = new Blob([folderStructureString.replace(/<\/?span[^>]*>/g, '')], { type: 'text/plain' });
+    downloadLink.href = URL.createObjectURL(blob);
+    downloadLink.style.display = 'inline-block';
+
+    copyBtn.style.display = 'inline';
+
+    document.querySelectorAll('.copyable').forEach(elem => {
+        elem.addEventListener('dblclick', (event) => {
+            const path = event.target.getAttribute('data-path');
+            let content = fileContents[path];
+            if (content) {
+                const comment = `// File: ${path}\n\n`;
+                content = comment + content;
+                navigator.clipboard.writeText(content).then(() => {
+                    showToast(`Content of ${path} copied to clipboard!`);
+                }).catch(err => {
+                    console.error('Failed to copy: ', err);
+                });
+            }
+        });
+    });
+});
+
+/* -------------------------
+   Ingest button
+   ------------------------- */
+ingestBtn.addEventListener('click', async () => {
+    if (folderInput.files.length === 0) {
+        showToast('Please upload a folder!');
+        return;
+    }
+
+    let collatedContent = '';
+    const copyableElements = document.querySelectorAll('.copyable');
+
+    if (copyableElements.length === 0) {
+        showToast('No copyable files found in the folder structure.');
+        return;
+    }
+
+    for (const elem of copyableElements) {
+        const path = elem.getAttribute('data-path');
+        const content = fileContents[path];
+        if (content) {
+            const comment = `// File: ${path}\n\n`;
+            collatedContent += comment + content + '\n\n-----\n\n';
+        }
+    }
+
+    if (collatedContent) {
+        navigator.clipboard.writeText(collatedContent).then(() => {
+            showToast('Content collated and copied to clipboard!');
+        }).catch(err => {
+            console.error('Failed to copy: ', err);
+            showToast('Failed to copy content to clipboard.');
+        });
+    } else {
+        showToast('No content could be collated from copyable files.');
+    }
+});
+
+/* -------------------------
+   Copy folder structure
+   ------------------------- */
+copyBtn.addEventListener('click', () => {
+    let folderStructureContent = folderStructure.innerText;
+    const comment = "// This is my current project folder structure: \n\n";
+    folderStructureContent = comment + folderStructureContent;
+    const tempElement = document.createElement('textarea');
+    tempElement.value = folderStructureContent;
+    document.body.appendChild(tempElement);
+    tempElement.select();
+    document.execCommand('copy');
+    document.body.removeChild(tempElement);
+    showToast('Folder structure copied to clipboard!');
+});
+
+function showToast(message) {
+    const toastContainer = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    toast.classList.add('toast');
+    toast.textContent = message;
+    toastContainer.appendChild(toast);
+    setTimeout(() => toast.classList.add('show'), 100);
+    setTimeout(() => {
+        toast.classList.remove('show');
+        setTimeout(() => toastContainer.removeChild(toast), 300);
+    }, 3000);
+}
+
+/* -------------------------
+   CREATE SUMMARY — Project Agnostic Refactor
+   ------------------------- */
+createSummaryBtn.addEventListener('click', () => {
+  if (Object.keys(fileContents).length === 0) {
+    showToast('Please generate structure first to populate files!');
+    return;
+  }
+
+  const filesArray = Object.entries(fileContents).map(([path, content]) => ({ path, content }));
+  const summaryText = createSummary(filesArray);
+
+  summaryPreview.textContent = summaryText;
+  summaryPreview.style.display = 'block';
+
+  const blob = new Blob([summaryText], { type: 'text/plain' });
+  summaryDownloadLink.href = URL.createObjectURL(blob);
+  summaryDownloadLink.style.display = 'inline-block';
+  showToast('Summary generated successfully!');
+});
+
+function createSummary(files) {
+  const summary = [];
+  const fileMap = new Map();
+  const dependencies = new Map(); 
+  const reverseDeps = new Map();  
+  const exportsMap = new Map();
+  const symbolsMap = new Map();
+  const notesMap = new Map();
+
+  const projectTypes = new Set();
+  let manifest = null;
+
+  // 1. Index files and detect project type
+  files.forEach(f => {
+    fileMap.set(f.path, f.content || "");
+    dependencies.set(f.path, new Set());
+    reverseDeps.set(f.path, new Set());
+    exportsMap.set(f.path, []);
+    symbolsMap.set(f.path, []);
+    notesMap.set(f.path, []);
+
+    // Detect Project Type
+    if (f.path.endsWith("manifest.json")) {
+        projectTypes.add("Browser Extension");
+        try { manifest = JSON.parse(f.content); } catch { manifest = null; }
+    }
+    if (f.path.endsWith("package.json")) projectTypes.add("Node/JS Web");
+    if (f.path.endsWith("requirements.txt") || f.path.endsWith("setup.py") || f.path.endsWith("Pipfile")) projectTypes.add("Python");
+    if (f.path.endsWith("composer.json")) projectTypes.add("PHP");
+  });
+
+  // 2. Syntax parsing and feature extraction (Language Agnostic)
+  for (const [path, content] of fileMap.entries()) {
+    if (!content) continue;
+    let match;
+
+    // --- Javascript / Typescript ---
+    if (/\.(js|ts|jsx|tsx)$/i.test(path)) {
+      const importRegex = /import\s+[^'"]*?from\s+['"](.*?)['"]/g;
+      while ((match = importRegex.exec(content))) dependencies.get(path).add(match[1]);
+
+      const requireRegex = /require\s*\(\s*['"](.*?)['"]\s*\)/g;
+      while ((match = requireRegex.exec(content))) dependencies.get(path).add(match[1]);
+
+      const exportRegex = /export\s+(?:async\s+)?(?:default\s+)?(?:function|const|let|var|class)\s+([a-zA-Z_$][\w$]*)/g;
+      while ((match = exportRegex.exec(content))) exportsMap.get(path).push(match[1]);
+
+      const symbolRegex = /(?:function|class)\s+([a-zA-Z_$][\w$]*)/g;
+      while ((match = symbolRegex.exec(content))) symbolsMap.get(path).push(match[1]);
+
+      if (/runtime\.sendMessage|runtime\.onMessage/.test(content)) notesMap.get(path).push("Uses extension messaging");
+    }
+
+    // --- Python ---
+    else if (/\.py$/i.test(path)) {
+      const pyImportRegex = /^\s*(?:import|from)\s+([a-zA-Z0-9_.]+)/gm;
+      while ((match = pyImportRegex.exec(content))) dependencies.get(path).add(match[1]);
+
+      const pySymbolRegex = /^\s*(?:def|class)\s+([a-zA-Z_][\w]*)/gm;
+      while ((match = pySymbolRegex.exec(content))) symbolsMap.get(path).push(match[1]);
+
+      if (/Flask\(|FastAPI\(|Django/i.test(content)) notesMap.get(path).push("Web framework initialization");
+      if (/def (get|post|put|delete)\(/i.test(content)) notesMap.get(path).push("Defines API route handlers");
+    }
+
+    // --- PHP ---
+    else if (/\.php$/i.test(path)) {
+      const phpIncludeRegex = /(?:require|include)(?:_once)?\s*\(?\s*['"](.*?)['"]/g;
+      while ((match = phpIncludeRegex.exec(content))) dependencies.get(path).add(match[1]);
+
+      const phpSymbolRegex = /(?:function|class|interface|trait)\s+([a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)/g;
+      while ((match = phpSymbolRegex.exec(content))) symbolsMap.get(path).push(match[1]);
+
+      if (/mysqli_query|PDO\(/i.test(content)) notesMap.get(path).push("Performs Database queries");
+    }
+
+    // --- Cross-Language Checks ---
+    if (/fetch\(|axios\.|requests\.(get|post)|curl_exec/.test(content)) {
+      notesMap.get(path).push("Makes external HTTP requests");
+    }
+  }
+
+  // 3. Build reverse dependency graph
+  for (const [from, deps] of dependencies.entries()) {
+    for (const dep of deps) {
+      // Clean up common path artifacts to allow fuzzy matching
+      const cleanDep = dep.replace(/^\.\//, '').replace(/^\.\.\//, '').split('/').pop();
+      for (const [toPath] of fileMap.entries()) {
+        if (toPath.includes(cleanDep) || (dep.includes('.') && toPath.replace(/\//g, '.').includes(dep))) {
+          reverseDeps.get(toPath).add(from);
+        }
+      }
+    }
+  }
+
+  // Generate Output
+  summary.push("PROJECT OVERVIEW:");
+  if (projectTypes.size > 0) {
+      summary.push(`Detected Environments: ${Array.from(projectTypes).join(", ")}`);
+  } else {
+      summary.push(`Detected Environments: Generic / Unknown Framework`);
+  }
+  summary.push("");
+
+  // 4. ENTRY POINTS
+  summary.push("ENTRY POINTS:");
+  let foundEntry = false;
+
+  // Extension specific
+  if (manifest) {
+    if (manifest.background?.service_worker) { summary.push(`- ${manifest.background.service_worker} (Background service worker)`); foundEntry = true; }
+    if (manifest.content_scripts) {
+      manifest.content_scripts.forEach(cs => {
+        cs.js?.forEach(f => { summary.push(`- ${f} (Content script)`); foundEntry = true; });
+      });
+    }
+    if (manifest.action?.default_popup) { summary.push(`- ${manifest.action.default_popup} (Extension UI)`); foundEntry = true; }
+  }
+
+  // Generic common entry files
+  const commonEntryPoints = ['index.js', 'main.js', 'app.js', 'server.js', 'main.py', 'app.py', 'index.php', 'main.cpp', 'main.go'];
+  for (const path of fileMap.keys()) {
+    const fileName = path.split('/').pop().toLowerCase();
+    if (commonEntryPoints.includes(fileName) && !path.includes('node_modules') && !path.includes('vendor')) {
+      summary.push(`- ${path} (Standard entry point)`);
+      foundEntry = true;
+    }
+  }
+
+  if (!foundEntry) summary.push("- No explicit entry point files recognized automatically.");
+  summary.push("");
+
+  // 5. ARCHITECTURE & PATTERNS
+  summary.push("ARCHITECTURE & NOTABLE PATTERNS:");
+  let foundComm = false;
+  for (const [path, notes] of notesMap.entries()) {
+    if (notes.length > 0) {
+      summary.push(`- ${path}: ${notes.join(", ")}`);
+      foundComm = true;
+    }
+  }
+  if (!foundComm) summary.push("- Standard procedural/object-oriented flow.");
+  summary.push("");
+
+  // 6. FILE DETAILS (Logic files only)
+  summary.push("FILE DETAILS:");
+  for (const [path, content] of fileMap.entries()) {
+    // Broad filter to capture logic scripts but ignore JSON, TXT, etc in this section
+    if (!/\.(js|ts|jsx|tsx|py|php|java|cpp|cs|go|rb)$/i.test(path)) continue;
+
+    const fanIn = reverseDeps.get(path)?.size || 0;
+    const fanOut = dependencies.get(path)?.size || 0;
+
+    summary.push(`- ${path}`);
+    summary.push(`  - Used by: ${fanIn} file(s) | Uses: ${fanOut} file(s)`);
+
+    if (exportsMap.get(path).length) summary.push(`  - Exports: ${exportsMap.get(path).join(", ")}`);
+    if (symbolsMap.get(path).length) summary.push(`  - Key Symbols: ${symbolsMap.get(path).slice(0, 6).join(", ")}`);
+  }
+  summary.push("");
+
+  // 7. MOST SHARED FILES
+  summary.push("CORE DEPENDENCIES (Most used files):");
+  const ranked = [...reverseDeps.entries()]
+    .filter(([p]) => /\.(js|ts|jsx|tsx|py|php|java|cpp|cs|go|rb)$/i.test(p))
+    .sort((a, b) => b[1].size - a[1].size);
+
+  let hasShared = false;
+  ranked.forEach(([path, users]) => {
+    if (users.size > 0) {
+      summary.push(`- ${path} — required by ${users.size} file(s)`);
+      hasShared = true;
+    }
+  });
+  if (!hasShared) summary.push("- No files heavily shared/imported detected.");
+  summary.push("");
+
+  // 8. GUIDANCE FOR LLM
+  summary.push("GUIDANCE FOR LLM:");
+  summary.push("- Entry point files define the initial flow and application wiring.");
+  summary.push("- Files with a high 'Used by' count (Core Dependencies) are risky to modify and often represent core utility functions or DB models.");
+  
+  if (projectTypes.has("Browser Extension")) {
+      summary.push("- As a browser extension, ensure message passing via chrome.runtime is used when communicating between background scripts and the UI.");
+  }
+  if (projectTypes.has("PHP") || projectTypes.has("Python")) {
+      summary.push("- Maintain backend security conventions and prevent injection flaws on database/HTTP operations.");
+  }
+  summary.push("- Always review 'Uses' logic to understand context before refactoring heavily isolated components.");
+  
+  summary.push("");
+  summary.push("END OF SUMMARY");
+
+  return summary.join("\n");
+}
+</script>
+</body>
+</html>
